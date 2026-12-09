@@ -177,24 +177,36 @@ Edit the constants near the top of `[gcode_macro RESUME_INTERRUPTED]` in
 `printer_data/config/plr_custom.cfg`:
 
 ```ini
+# Bed preheat multiplier; the target returns to the interrupted print's normal temperature afterward.
 {% set bed_preheat_factor = 1.05 %}
+# Nozzle preheat multiplier; the target returns to the normal print temperature afterward.
 {% set nozzle_preheat_factor = 1.05 %}
+# Raise the nozzle this many millimeters before homing X and Y.
 {% set z_lift = 2 %}
+# Extra wait in seconds after both heaters reach their temporary preheat targets.
 {% set dwell_s = 60 %}
+# Keep the part-cooling fan off for this many resumed layers.
 {% set fan_off_layers = 2 %}
+# Wait this many seconds after X/Y homing for the enclosure to warm.
 {% set enclosure_wait_s = 30 %}
+# Number of resumed layers whose extrusion moves use the reduced speed.
 {% set slow_layers = 2 %}
+# First slow-layer speed as a percent of each extrusion move's G-code feed rate.
 {% set slow_speed_percent = 50 %}
+# Keep temporary nozzle preheat this many degrees below Klipper's extruder max_temp.
 {% set nozzle_preheat_margin = 5 %}
+# Automatically calculate the maximum allowed temporary nozzle preheat target.
 {% set nozzle_preheat_limit = printer.configfile.settings.extruder.max_temp|float - nozzle_preheat_margin %}
+# Keep temporary bed preheat this many degrees below Klipper's heater_bed max_temp.
 {% set bed_preheat_margin = 3 %}
+# Automatically calculate the maximum allowed temporary bed preheat target.
 {% set bed_preheat_limit = printer.configfile.settings.heater_bed.max_temp|float - bed_preheat_margin %}
 ```
 
 The automatic limits require `[extruder]` and `[heater_bed]` sections with
-configured `max_temp` values. Their 5°C margins limit the requested preheat
-targets; they do not change normal print targets or replace Klipper's
-temperature safety checks.
+configured `max_temp` values. The nozzle's 5°C and bed's 3°C margins limit the
+requested preheat targets; they do not change normal print targets or replace
+Klipper's temperature safety checks.
 
 What each setting does:
 
