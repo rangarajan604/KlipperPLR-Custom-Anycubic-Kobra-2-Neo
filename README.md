@@ -286,29 +286,22 @@ heater's factor in Mainsail.
 
 ## Uninstall
 
-Run `bash ./uninstall.sh` from this project directory on the printer. It removes
-only this project's config include, update-manager entry, and dedicated
-`plr_custom` scripts/config and generated `.gcode` files. Empty PLR directories
-are removed; directories containing other files are kept. Saved `variables.cfg`
-data and unrelated files are always retained. The shared
-`gcode_shell_command.py` extra is retained unless the installer saved a
-`.pre-custom-plr` copy and the installed helper still matches this project; in
-that case, the previous helper is restored. If the installed helper was
-modified, both it and the backup are left in place. The uninstaller refuses to
-remove an active `plr_custom.cfg` unless it has this project's managed-file
-marker. After successful cleanup, if run from the standard clone at
-`~/KlipperPLR-Custom-Anycubic-Kobra-2-Neo`, the uninstaller moves that folder
-to a timestamped `.uninstalled-*` backup name. This removes it from the usual
-clone path while preserving repository history, local edits, and other files.
-
-If Bash reports an error such as `set: pipefail: invalid option name`, the
-script may have Windows CRLF line endings. Convert it to Unix line endings and
-retry:
+From the project folder on the printer, run:
 
 ```bash
+cd ~/KlipperPLR-Custom-Anycubic-Kobra-2-Neo
 sed -i 's/\r$//' uninstall.sh
 bash ./uninstall.sh
 ```
+
+The script removes this PLR's config entries and installed files. It keeps
+`variables.cfg` and unrelated files. The project folder is moved to a
+timestamped `.uninstalled-*` backup in your home directory; its files are not
+deleted. After uninstalling, restart Klipper and Moonraker from Mainsail.
+
+The `sed` command fixes Windows line endings if needed. If the uninstaller says
+it refused to remove an unmarked `plr_custom.cfg`, stop and review that config
+manually rather than deleting it.
 
 ## License and attribution
 
