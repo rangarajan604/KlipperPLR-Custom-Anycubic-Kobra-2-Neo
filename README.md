@@ -210,11 +210,13 @@ What each setting does:
   0-60 seconds.
 - `slow_layers = 2`: slows extrusion/printing moves for the first 2 resumed
   layers. Use `0` to disable; allowed values are 0-10.
-- `slow_speed_percent = 50`: runs extrusion moves in the selected resumed
-  layers at 50% of the feed rate (`F` value) specified for each move in the
-  original G-code file. This is a relative multiplier, not a fixed mm/s
-  speed; travel moves are not slowed. Allowed values are 1-100; for example,
-  `75` means 75% of each original extrusion feed rate.
+- `slow_speed_percent = 50`: runs extrusion moves in the first `slow_layers`
+  at 50% of the feed rate (`F` value) specified for each move in the original
+  G-code file. It then ramps up over two layers: the next layer uses 75%, and
+  the following layer returns to 100%. For example, with the defaults the
+  layer speeds are 50%, 50%, 75%, then 100%. This is a relative multiplier,
+  not a fixed mm/s speed; travel moves are not slowed. Allowed values are
+  1-100.
 
 For an existing installation, the installer preserves your active config.
 Update its `RESUME_INTERRUPTED` macro to use `dwell_s` and `enclosure_wait_s`

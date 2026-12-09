@@ -79,82 +79,92 @@ def find_fan_restore_index(
     resume_layer_z: float,
     layer_count: int,
 ) -> int:
+    boundaries = find_layer_boundaries(motions, start_index, resume_layer_z)
+    if len(boundaries) >= layer_count:
+        return boundaries[layer_count - 1]
+    raise RecoveryError(
+        "Not enough higher layer Z moves to restore the part-cooling fan"
+    )
+
+
+def find_layer_boundaries(
+    motions: List[Tuple[int, str, Dict[str, float]]],
+    start_index: int,
+    resume_layer_z: float,
+) -> List[int]:
     current_layer_z = resume_layer_z
-    counted_layers = 0
+    boundaries = []
     for index, _, parameters in motions:
         if index <= start_index:
             continue
         z_value = parameters.get("Z")
         if z_value is not None and z_value > current_layer_z + 0.005:
             current_layer_z = z_value
-            counted_layers += 1
-            if counted_layers == layer_count:
-                return index
-    raise RecoveryError(
-        "Not enough higher layer Z moves to restore the part-cooling fan"
-    )
+            boundaries.append(index)
+    return boundaries
 
 
 def scale_extrusion_speeds(
     lines: List[str],
-    start_index: int,
-    end_index: int,
+    speed_ranges: List[Tuple[int, int, float]],
     initial_feedrate: Optional[float],
     absolute_extrusion: bool,
     initial_e: float,
-    speed_percent: int,
 ) -> Dict[int, Tuple[str, Optional[str]]]:
     scaled = {}
     feedrate = initial_feedrate
     current_e = initial_e
     absolute_e = absolute_extrusion
-    for index in range(start_index, end_index):
-        line = lines[index]
-        code, separator, comment = line.partition(";")
-        command, parameters = parse_motion(code)
-        if command is None:
-            command_name = code.strip().upper()
-            if re.match(r"^M82(?:\s|$)", command_name):
-                absolute_e = True
-            elif re.match(r"^M83(?:\s|$)", command_name):
-                absolute_e = False
-            elif command_name.startswith("G92"):
-                e_match = re.search(rf"(?:^|\s)E\s*({NUMBER})(?=\s|$)", command_name)
-                if e_match:
-                    current_e = float(e_match.group(1))
-            continue
+    for start_index, end_index, speed_percent in speed_ranges:
+        for index in range(start_index, end_index):
+            line = lines[index]
+            code, separator, comment = line.partition(";")
+            command, parameters = parse_motion(code)
+            if command is None:
+                command_name = code.strip().upper()
+                if re.match(r"^M82(?:\s|$)", command_name):
+                    absolute_e = True
+                elif re.match(r"^M83(?:\s|$)", command_name):
+                    absolute_e = False
+                elif command_name.startswith("G92"):
+                    e_match = re.search(
+                        rf"(?:^|\s)E\s*({NUMBER})(?=\s|$)", command_name
+                    )
+                    if e_match:
+                        current_e = float(e_match.group(1))
+                continue
 
-        if "F" in parameters:
-            feedrate = parameters["F"]
-        is_extrusion_move = False
-        if "E" in parameters:
-            e_value = parameters["E"]
-            is_extrusion_move = (
-                e_value > current_e if absolute_e else e_value > 0
-            )
-            current_e = e_value if absolute_e else current_e + e_value
-        if not is_extrusion_move:
-            continue
-        if feedrate is None or feedrate <= 0:
-            raise RecoveryError(
-                "Cannot slow resumed extrusion move because its feed rate is unknown"
-            )
+            if "F" in parameters:
+                feedrate = parameters["F"]
+            is_extrusion_move = False
+            if "E" in parameters:
+                e_value = parameters["E"]
+                is_extrusion_move = (
+                    e_value > current_e if absolute_e else e_value > 0
+                )
+                current_e = e_value if absolute_e else current_e + e_value
+            if not is_extrusion_move:
+                continue
+            if feedrate is None or feedrate <= 0:
+                raise RecoveryError(
+                    "Cannot slow resumed extrusion move because its feed rate is unknown"
+                )
 
-        original_feedrate = feedrate
-        slow_feedrate = original_feedrate * speed_percent / 100.0
-        feed_match = re.search(
-            rf"(?i)(?P<prefix>(?:^|\s)F\s*)({NUMBER})(?=\s|$)", code
-        )
-        if feed_match:
-            code = (
-                code[: feed_match.start(2)]
-                + f"{slow_feedrate:g}"
-                + code[feed_match.end(2) :]
+            original_feedrate = feedrate
+            slow_feedrate = original_feedrate * speed_percent / 100.0
+            feed_match = re.search(
+                rf"(?i)(?P<prefix>(?:^|\s)F\s*)({NUMBER})(?=\s|$)", code
             )
-        else:
-            code = code.rstrip() + f" F{slow_feedrate:g}"
-        transformed = code + (separator + comment if separator else "")
-        scaled[index] = (transformed, f"G1 F{original_feedrate:g}")
+            if feed_match:
+                code = (
+                    code[: feed_match.start(2)]
+                    + f"{slow_feedrate:g}"
+                    + code[feed_match.end(2) :]
+                )
+            else:
+                code = code.rstrip() + f" F{slow_feedrate:g}"
+            transformed = code + (separator + comment if separator else "")
+            scaled[index] = (transformed, f"G1 F{original_feedrate:g}")
     return scaled
 
 
@@ -216,7 +226,7 @@ def validate_options(
     fan_off_layers: int,
     enclosure_wait_s: float,
     slow_layers: int,
-    slow_speed_percent: int,
+    slow_speed_percent: float,
 ) -> None:
     if not math.isfinite(bed_factor) or not 1.0 <= bed_factor <= 1.10:
         raise RecoveryError("Bed preheat factor must be between 1.00 and 1.10")
@@ -232,7 +242,7 @@ def validate_options(
         raise RecoveryError("Enclosure wait must be between 0 and 60 seconds")
     if not 0 <= slow_layers <= 10:
         raise RecoveryError("Slow layers must be between 0 and 10")
-    if not 1 <= slow_speed_percent <= 100:
+    if not math.isfinite(slow_speed_percent) or not 1 <= slow_speed_percent <= 100:
         raise RecoveryError("Slow speed must be between 1 and 100 percent")
 
 
@@ -248,7 +258,7 @@ def build_recovery(
     fan_off_layers: int = 2,
     enclosure_wait_s: float = 30,
     slow_layers: int = 2,
-    slow_speed_percent: int = 50,
+    slow_speed_percent: float = 50,
 ) -> Tuple[float, float, float]:
     validate_options(
         bed_factor,
@@ -354,21 +364,35 @@ def build_recovery(
         fan_restore_index = find_fan_restore_index(
             motions, resume_index, resume_layer_z, fan_off_layers
         )
-    slow_restore_index = None
-    if slow_layers:
-        slow_restore_index = find_fan_restore_index(
-            motions, resume_index, resume_layer_z, slow_layers
-        )
     slow_moves = {}
-    if slow_restore_index is not None:
+    if slow_layers:
+        boundaries = find_layer_boundaries(
+            motions, resume_index, resume_layer_z
+        )
+        layer_starts = [resume_index] + boundaries
+        speed_ranges = []
+        for layer_number in range(1, slow_layers + 2):
+            layer_index = layer_number - 1
+            if layer_index >= len(layer_starts):
+                break
+            range_start = layer_starts[layer_index]
+            range_end = (
+                layer_starts[layer_index + 1]
+                if layer_index + 1 < len(layer_starts)
+                else len(lines)
+            )
+            speed_percent = (
+                slow_speed_percent
+                if layer_number <= slow_layers
+                else slow_speed_percent + (100 - slow_speed_percent) / 2
+            )
+            speed_ranges.append((range_start, range_end, speed_percent))
         slow_moves = scale_extrusion_speeds(
             lines,
-            resume_index,
-            slow_restore_index,
+            speed_ranges,
             feedrate,
             extrusion_mode == "M82",
             last_e,
-            slow_speed_percent,
         )
 
     generated = [
@@ -503,7 +527,7 @@ def make_parser() -> argparse.ArgumentParser:
     generate.add_argument("--fan-off-layers", type=int, default=2)
     generate.add_argument("--enclosure-wait-s", type=float, default=30)
     generate.add_argument("--slow-layers", type=int, default=2)
-    generate.add_argument("--slow-speed-percent", type=int, default=50)
+    generate.add_argument("--slow-speed-percent", type=float, default=50)
     clear = subparsers.add_parser("clear", help="remove the saved recovery G-code")
     clear.add_argument("--variables", type=Path, required=True)
     clear.add_argument("--output-dir", type=Path, default=None)

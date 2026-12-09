@@ -46,6 +46,8 @@ class RecoveryGenerationTests(unittest.TestCase):
                     "G1 Z0.8 F600",
                     "M106 S192",
                     "G1 X23 Y23 E0.8",
+                    "G1 Z1.0 F600",
+                    "G1 X24 Y24 E0.9",
                 ]
             ),
             encoding="utf-8",
@@ -166,8 +168,9 @@ class RecoveryGenerationTests(unittest.TestCase):
         first_print_move = generated.index("G1 X21 Y21 E0.6 F3000")
         self.assertEqual(generated[first_print_move + 1], "G1 F6000")
         self.assertIn("G1 X22 Y22 E0.7 F300", generated)
-        self.assertIn("G1 X23 Y23 E0.8", generated)
-        self.assertNotIn("G1 X23 Y23 E0.8 F3000", generated)
+        self.assertIn("G1 X23 Y23 E0.8 F450", generated)
+        self.assertIn("G1 X24 Y24 E0.9", generated)
+        self.assertNotIn("G1 X24 Y24 E0.9 F450", generated)
 
     def test_slow_speed_percentage_is_configurable(self):
         self.write_gcode()
@@ -177,7 +180,7 @@ class RecoveryGenerationTests(unittest.TestCase):
         generated = self.output.read_text(encoding="utf-8").splitlines()
 
         self.assertIn("G1 X21 Y21 E0.6 F4500", generated)
-        self.assertNotIn("G1 X22 Y22 E0.7 F450", generated)
+        self.assertIn("G1 X22 Y22 E0.7 F525", generated)
 
     def test_slow_layer_count_and_speed_are_validated(self):
         self.write_gcode()
