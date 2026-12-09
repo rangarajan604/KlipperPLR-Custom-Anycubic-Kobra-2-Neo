@@ -183,6 +183,8 @@ Edit the constants near the top of `[gcode_macro RESUME_INTERRUPTED]` in
 {% set dwell_s = 60 %}
 {% set fan_off_layers = 2 %}
 {% set enclosure_wait_s = 30 %}
+{% set slow_layers = 2 %}
+{% set slow_speed_percent = 50 %}
 ```
 
 What each setting does:
@@ -206,14 +208,23 @@ What each setting does:
 - `enclosure_wait_s = 30`: waits 30 seconds after XY homing before continuing,
   allowing the enclosure to warm. Use `0` for no wait; the allowed range is
   0-60 seconds.
+- `slow_layers = 2`: slows extrusion/printing moves for the first 2 resumed
+  layers. Use `0` to disable; allowed values are 0-10.
+- `slow_speed_percent = 50`: runs extrusion moves in the selected resumed
+  layers at 50% of the feed rate (`F` value) specified for each move in the
+  original G-code file. This is a relative multiplier, not a fixed mm/s
+  speed; travel moves are not slowed. Allowed values are 1-100; for example,
+  `75` means 75% of each original extrusion feed rate.
 
 For an existing installation, the installer preserves your active config.
 Update its `RESUME_INTERRUPTED` macro to use `dwell_s` and `enclosure_wait_s`
 instead of the old millisecond names, set `enclosure_wait_s` to `30` for the
-same 30-second delay, and pass `{fan_off_layers} {enclosure_wait_s}` after
-`{dwell_s}` in its `RUN_SHELL_COMMAND` parameters. This keeps the settings
-editable in Mainsail. The updated shell script defaults to 2 fan-off layers
-and a 30-second enclosure wait if those parameters are not passed.
+same 30-second delay, add `slow_layers` and `slow_speed_percent`, and pass
+`{fan_off_layers} {enclosure_wait_s} {slow_layers} {slow_speed_percent}`
+after `{dwell_s}` in its `RUN_SHELL_COMMAND` parameters. This keeps the
+settings editable in Mainsail. The updated shell script defaults to 2
+fan-off layers, 30 seconds of enclosure wait, 2 slow layers, and 50% speed if
+those parameters are not passed.
 
 The script reads **normal** bed and nozzle targets from the interrupted
 G-code's metadata (preferred) or heater commands before the resume position.
@@ -225,11 +236,12 @@ configured enclosure time. The part-cooling fan (`[fan]`, controlled by
 G-code's fan setting is restored. The hotend heatsink fan
 (`[heater_fan extruder_fan]`) is not disabled.
 
-`fan_off_layers` may be 0, 1, or 2; 0 disables the fan pause. The layer count
-uses upward absolute Z moves in the source G-code, so inspect the generated
-recovery file if the slicer uses Z-hop. Enclosure wait and dwell are limited
-to 0-60 seconds; lift is limited to 0-20 mm; preheat factors are limited to
-1.00-1.10. Klipper still enforces the printer's configured heater maximums.
+`fan_off_layers` may be 0, 1, or 2; 0 disables the fan pause. Both fan and
+speed layer counts use upward absolute Z moves in the source G-code, so inspect
+the generated recovery file if the slicer uses Z-hop. Enclosure wait and dwell
+are limited to 0-60 seconds; slow layers to 0-10 and slow speed to 1-100%;
+lift is limited to 0-20 mm; preheat factors are limited to 1.00-1.10. Klipper
+still enforces the printer's configured heater maximums.
 If a preheat exceeds a heater's maximum, recovery will fail; lower that
 heater's factor in Mainsail.
 

@@ -14,4 +14,6 @@ exec python3 "$SCRIPT_DIR/plr.py" generate \
   --z-lift "${5:-2}" \
   --dwell-s "${6:-60}" \
   --fan-off-layers "${7:-2}" \
-  --enclosure-wait-s "${8:-30}"
+  --enclosure-wait-s "${8:-30}" \
+  --slow-layers "${9:-2}" \
+  --slow-speed-percent "${10:-50}"

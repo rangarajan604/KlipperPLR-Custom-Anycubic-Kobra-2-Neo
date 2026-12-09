@@ -57,6 +57,8 @@ class RecoveryGenerationTests(unittest.TestCase):
         nozzle_factor=1.05,
         fan_off_layers=0,
         enclosure_wait_s=0,
+        slow_layers=2,
+        slow_speed_percent=50,
     ):
         return plr.build_recovery(
             self.source,
@@ -69,6 +71,8 @@ class RecoveryGenerationTests(unittest.TestCase):
             0,
             fan_off_layers,
             enclosure_wait_s,
+            slow_layers,
+            slow_speed_percent,
         )
 
     def test_reads_normal_targets_and_ignores_first_layer_targets(self):
@@ -153,6 +157,35 @@ class RecoveryGenerationTests(unittest.TestCase):
         with self.assertRaises(plr.RecoveryError):
             self.generate(enclosure_wait_s=61)
 
+    def test_slows_extrusion_moves_for_two_layers_only(self):
+        self.write_gcode()
+        self.generate(fan_off_layers=0, slow_layers=2, slow_speed_percent=50)
+        generated = self.output.read_text(encoding="utf-8").splitlines()
+
+        self.assertIn("G1 X20 Y20 F6000", generated)
+        first_print_move = generated.index("G1 X21 Y21 E0.6 F3000")
+        self.assertEqual(generated[first_print_move + 1], "G1 F6000")
+        self.assertIn("G1 X22 Y22 E0.7 F300", generated)
+        self.assertIn("G1 X23 Y23 E0.8", generated)
+        self.assertNotIn("G1 X23 Y23 E0.8 F3000", generated)
+
+    def test_slow_speed_percentage_is_configurable(self):
+        self.write_gcode()
+        self.generate(
+            fan_off_layers=0, slow_layers=1, slow_speed_percent=75
+        )
+        generated = self.output.read_text(encoding="utf-8").splitlines()
+
+        self.assertIn("G1 X21 Y21 E0.6 F4500", generated)
+        self.assertNotIn("G1 X22 Y22 E0.7 F450", generated)
+
+    def test_slow_layer_count_and_speed_are_validated(self):
+        self.write_gcode()
+        with self.assertRaises(plr.RecoveryError):
+            self.generate(slow_layers=11)
+        with self.assertRaises(plr.RecoveryError):
+            self.generate(slow_speed_percent=0)
+
     def test_uses_material_specific_targets(self):
         self.write_gcode(bed=100, nozzle=245, first_bed=110, first_nozzle=255)
         self.generate()
@@ -233,6 +266,7 @@ class RecoveryGenerationTests(unittest.TestCase):
         self.assertIn("M106 S0", generated)
         self.assertIn("G4 S60", generated)
         self.assertIn("G4 S30", generated)
+        self.assertIn("G1 X21 Y21 E0.6 F3000", generated)
 
     def test_clear_removes_only_generated_gcode_files(self):
             variables = self.root / "variables.cfg"

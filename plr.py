@@ -95,6 +95,69 @@ def find_fan_restore_index(
     )
 
 
+def scale_extrusion_speeds(
+    lines: List[str],
+    start_index: int,
+    end_index: int,
+    initial_feedrate: Optional[float],
+    absolute_extrusion: bool,
+    initial_e: float,
+    speed_percent: int,
+) -> Dict[int, Tuple[str, Optional[str]]]:
+    scaled = {}
+    feedrate = initial_feedrate
+    current_e = initial_e
+    absolute_e = absolute_extrusion
+    for index in range(start_index, end_index):
+        line = lines[index]
+        code, separator, comment = line.partition(";")
+        command, parameters = parse_motion(code)
+        if command is None:
+            command_name = code.strip().upper()
+            if re.match(r"^M82(?:\s|$)", command_name):
+                absolute_e = True
+            elif re.match(r"^M83(?:\s|$)", command_name):
+                absolute_e = False
+            elif command_name.startswith("G92"):
+                e_match = re.search(rf"(?:^|\s)E\s*({NUMBER})(?=\s|$)", command_name)
+                if e_match:
+                    current_e = float(e_match.group(1))
+            continue
+
+        if "F" in parameters:
+            feedrate = parameters["F"]
+        is_extrusion_move = False
+        if "E" in parameters:
+            e_value = parameters["E"]
+            is_extrusion_move = (
+                e_value > current_e if absolute_e else e_value > 0
+            )
+            current_e = e_value if absolute_e else current_e + e_value
+        if not is_extrusion_move:
+            continue
+        if feedrate is None or feedrate <= 0:
+            raise RecoveryError(
+                "Cannot slow resumed extrusion move because its feed rate is unknown"
+            )
+
+        original_feedrate = feedrate
+        slow_feedrate = original_feedrate * speed_percent / 100.0
+        feed_match = re.search(
+            rf"(?i)(?P<prefix>(?:^|\s)F\s*)({NUMBER})(?=\s|$)", code
+        )
+        if feed_match:
+            code = (
+                code[: feed_match.start(2)]
+                + f"{slow_feedrate:g}"
+                + code[feed_match.end(2) :]
+            )
+        else:
+            code = code.rstrip() + f" F{slow_feedrate:g}"
+        transformed = code + (separator + comment if separator else "")
+        scaled[index] = (transformed, f"G1 F{original_feedrate:g}")
+    return scaled
+
+
 def metadata_temperature(
     lines: List[str], names: Tuple[str, ...]
 ) -> Optional[float]:
@@ -152,6 +215,8 @@ def validate_options(
     dwell_s: float,
     fan_off_layers: int,
     enclosure_wait_s: float,
+    slow_layers: int,
+    slow_speed_percent: int,
 ) -> None:
     if not math.isfinite(bed_factor) or not 1.0 <= bed_factor <= 1.10:
         raise RecoveryError("Bed preheat factor must be between 1.00 and 1.10")
@@ -165,6 +230,10 @@ def validate_options(
         raise RecoveryError("Part-cooling fan off layers must be 0, 1, or 2")
     if not math.isfinite(enclosure_wait_s) or not 0 <= enclosure_wait_s <= 60:
         raise RecoveryError("Enclosure wait must be between 0 and 60 seconds")
+    if not 0 <= slow_layers <= 10:
+        raise RecoveryError("Slow layers must be between 0 and 10")
+    if not 1 <= slow_speed_percent <= 100:
+        raise RecoveryError("Slow speed must be between 1 and 100 percent")
 
 
 def build_recovery(
@@ -178,6 +247,8 @@ def build_recovery(
     dwell_s: float,
     fan_off_layers: int = 2,
     enclosure_wait_s: float = 30,
+    slow_layers: int = 2,
+    slow_speed_percent: int = 50,
 ) -> Tuple[float, float, float]:
     validate_options(
         bed_factor,
@@ -186,6 +257,8 @@ def build_recovery(
         dwell_s,
         fan_off_layers,
         enclosure_wait_s,
+        slow_layers,
+        slow_speed_percent,
     )
     if not math.isfinite(saved_z) or saved_z <= 0:
         raise RecoveryError("Saved Z must be a positive finite number")
@@ -261,6 +334,7 @@ def build_recovery(
 
     extrusion_mode = "M83"
     last_e = 0.0
+    feedrate = None
     fan_command = None
     for line in lines[:resume_index]:
         code = line.split(";", 1)[0].strip().upper()
@@ -272,11 +346,29 @@ def build_recovery(
         _, parameters = parse_motion(line)
         if "E" in parameters:
             last_e = parameters["E"]
+        if "F" in parameters:
+            feedrate = parameters["F"]
 
     fan_restore_index = None
     if fan_off_layers:
         fan_restore_index = find_fan_restore_index(
             motions, resume_index, resume_layer_z, fan_off_layers
+        )
+    slow_restore_index = None
+    if slow_layers:
+        slow_restore_index = find_fan_restore_index(
+            motions, resume_index, resume_layer_z, slow_layers
+        )
+    slow_moves = {}
+    if slow_restore_index is not None:
+        slow_moves = scale_extrusion_speeds(
+            lines,
+            resume_index,
+            slow_restore_index,
+            feedrate,
+            extrusion_mode == "M82",
+            last_e,
+            slow_speed_percent,
         )
 
     generated = [
@@ -327,11 +419,18 @@ def build_recovery(
                 continue
             if index == fan_restore_index and restore_fan_command:
                 generated.append(restore_fan_command)
-            generated.append(line)
+            transformed, feed_restore = slow_moves.get(index, (line, None))
+            generated.append(transformed)
+            if feed_restore:
+                generated.append(feed_restore)
     else:
         if fan_command:
             generated.append(fan_command)
-        generated.extend(lines[resume_index:])
+        for index, line in enumerate(lines[resume_index:], start=resume_index):
+            transformed, feed_restore = slow_moves.get(index, (line, None))
+            generated.append(transformed)
+            if feed_restore:
+                generated.append(feed_restore)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -372,6 +471,8 @@ def run_generate(args: argparse.Namespace) -> None:
         args.dwell_s,
         args.fan_off_layers,
         args.enclosure_wait_s,
+        args.slow_layers,
+        args.slow_speed_percent,
     )
 
 
@@ -401,6 +502,8 @@ def make_parser() -> argparse.ArgumentParser:
     generate.add_argument("--dwell-s", type=float, default=60)
     generate.add_argument("--fan-off-layers", type=int, default=2)
     generate.add_argument("--enclosure-wait-s", type=float, default=30)
+    generate.add_argument("--slow-layers", type=int, default=2)
+    generate.add_argument("--slow-speed-percent", type=int, default=50)
     clear = subparsers.add_parser("clear", help="remove the saved recovery G-code")
     clear.add_argument("--variables", type=Path, required=True)
     clear.add_argument("--output-dir", type=Path, default=None)
