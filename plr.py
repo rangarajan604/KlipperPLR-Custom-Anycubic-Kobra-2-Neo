@@ -227,6 +227,8 @@ def validate_options(
     enclosure_wait_s: float,
     slow_layers: int,
     slow_speed_percent: float,
+    nozzle_preheat_limit: Optional[float],
+    bed_preheat_limit: Optional[float],
 ) -> None:
     if not math.isfinite(bed_factor) or not 1.0 <= bed_factor <= 1.10:
         raise RecoveryError("Bed preheat factor must be between 1.00 and 1.10")
@@ -244,6 +246,14 @@ def validate_options(
         raise RecoveryError("Slow layers must be between 0 and 10")
     if not math.isfinite(slow_speed_percent) or not 1 <= slow_speed_percent <= 100:
         raise RecoveryError("Slow speed must be between 1 and 100 percent")
+    if nozzle_preheat_limit is not None and (
+        not math.isfinite(nozzle_preheat_limit) or nozzle_preheat_limit <= 0
+    ):
+        raise RecoveryError("Nozzle preheat limit must be a positive temperature")
+    if bed_preheat_limit is not None and (
+        not math.isfinite(bed_preheat_limit) or bed_preheat_limit <= 0
+    ):
+        raise RecoveryError("Bed preheat limit must be a positive temperature")
 
 
 def build_recovery(
@@ -259,6 +269,8 @@ def build_recovery(
     enclosure_wait_s: float = 30,
     slow_layers: int = 2,
     slow_speed_percent: float = 50,
+    nozzle_preheat_limit: Optional[float] = None,
+    bed_preheat_limit: Optional[float] = None,
 ) -> Tuple[float, float, float]:
     validate_options(
         bed_factor,
@@ -269,6 +281,8 @@ def build_recovery(
         enclosure_wait_s,
         slow_layers,
         slow_speed_percent,
+        nozzle_preheat_limit,
+        bed_preheat_limit,
     )
     if not math.isfinite(saved_z) or saved_z <= 0:
         raise RecoveryError("Saved Z must be a positive finite number")
@@ -395,13 +409,20 @@ def build_recovery(
             last_e,
         )
 
+    bed_preheat_temp = bed_temp * bed_factor
+    if bed_preheat_limit is not None:
+        bed_preheat_temp = min(bed_preheat_temp, bed_preheat_limit)
+    nozzle_preheat_temp = nozzle_temp * nozzle_factor
+    if nozzle_preheat_limit is not None:
+        nozzle_preheat_temp = min(nozzle_preheat_temp, nozzle_preheat_limit)
+
     generated = [
         "SET_GCODE_OFFSET Z=0 MOVE=0",
         f"SET_KINEMATIC_POSITION Z={saved_z:g} SET_HOMED=XYZ",
-        f"M140 S{bed_temp * bed_factor:g}",
-        f"M190 S{bed_temp * bed_factor:g}",
-        f"M104 S{nozzle_temp * nozzle_factor:g}",
-        f"M109 S{nozzle_temp * nozzle_factor:g}",
+        f"M140 S{bed_preheat_temp:g}",
+        f"M190 S{bed_preheat_temp:g}",
+        f"M104 S{nozzle_preheat_temp:g}",
+        f"M109 S{nozzle_preheat_temp:g}",
         f"G4 S{dwell_s:g}",
         f"M140 S{bed_temp:g}",
         f"M104 S{nozzle_temp:g}",
@@ -497,6 +518,8 @@ def run_generate(args: argparse.Namespace) -> None:
         args.enclosure_wait_s,
         args.slow_layers,
         args.slow_speed_percent,
+        args.nozzle_preheat_limit,
+        args.bed_preheat_limit,
     )
 
 
@@ -528,6 +551,8 @@ def make_parser() -> argparse.ArgumentParser:
     generate.add_argument("--enclosure-wait-s", type=float, default=30)
     generate.add_argument("--slow-layers", type=int, default=2)
     generate.add_argument("--slow-speed-percent", type=float, default=50)
+    generate.add_argument("--nozzle-preheat-limit", type=float)
+    generate.add_argument("--bed-preheat-limit", type=float)
     clear = subparsers.add_parser("clear", help="remove the saved recovery G-code")
     clear.add_argument("--variables", type=Path, required=True)
     clear.add_argument("--output-dir", type=Path, default=None)

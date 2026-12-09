@@ -185,16 +185,36 @@ Edit the constants near the top of `[gcode_macro RESUME_INTERRUPTED]` in
 {% set enclosure_wait_s = 30 %}
 {% set slow_layers = 2 %}
 {% set slow_speed_percent = 50 %}
+{% set nozzle_preheat_margin = 5 %}
+{% set nozzle_preheat_limit = printer.configfile.settings.extruder.max_temp|float - nozzle_preheat_margin %}
+{% set bed_preheat_margin = 3 %}
+{% set bed_preheat_limit = printer.configfile.settings.heater_bed.max_temp|float - bed_preheat_margin %}
 ```
+
+The automatic limits require `[extruder]` and `[heater_bed]` sections with
+configured `max_temp` values. Their 5°C margins limit the requested preheat
+targets; they do not change normal print targets or replace Klipper's
+temperature safety checks.
 
 What each setting does:
 
 - `bed_preheat_factor = 1.05`: temporarily heats the bed to 105% of the
   interrupted print's normal bed target during recovery, then returns it to
   the normal target. The allowed range is 1.00-1.10.
-- `nozzle_preheat_factor = 1.05`: temporarily heats the nozzle to 105% of its
-  normal print target, then returns it to the normal target. The allowed
-  range is 1.00-1.10.
+- `nozzle_preheat_factor = 1.05`: requests a temporary nozzle target of 105%
+  of its normal print target, then returns it to normal. The requested target
+  is capped at `nozzle_preheat_limit`; the allowed factor range is 1.00-1.10.
+- `nozzle_preheat_margin = 5`: keeps the temporary preheat target 5°C below
+  Klipper's configured `[extruder] max_temp`. For a 200°C maximum, PLR caps
+  the preheat at 195°C. The normal print target is not changed. Increase this
+  margin for more room below the configured maximum.
+- `nozzle_preheat_limit`: calculated automatically from the configured
+  extruder maximum minus the margin. Do not edit this calculated value.
+- `bed_preheat_margin = 3`: keeps the temporary bed preheat target 3°C below
+  Klipper's configured `[heater_bed] max_temp`. For a 120°C maximum, PLR caps
+  the preheat at 117°C. The normal print target is not changed.
+- `bed_preheat_limit`: calculated automatically from the configured bed
+  maximum minus the margin. Do not edit this calculated value.
 - `z_lift = 2`: raises the nozzle 2 mm before XY homing to help avoid hitting
   the print. The allowed range is 0-20 mm.
 - `dwell_s = 60`: waits 60 seconds after the bed and nozzle have reached
@@ -221,18 +241,23 @@ What each setting does:
 For an existing installation, the installer preserves your active config.
 Update its `RESUME_INTERRUPTED` macro to use `dwell_s` and `enclosure_wait_s`
 instead of the old millisecond names, set `enclosure_wait_s` to `30` for the
-same 30-second delay, add `slow_layers` and `slow_speed_percent`, and pass
-`{fan_off_layers} {enclosure_wait_s} {slow_layers} {slow_speed_percent}`
-after `{dwell_s}` in its `RUN_SHELL_COMMAND` parameters. This keeps the
-settings editable in Mainsail. The updated shell script defaults to 2
-fan-off layers, 30 seconds of enclosure wait, 2 slow layers, and 50% speed if
-those parameters are not passed.
+same 30-second delay, add `slow_layers`, `slow_speed_percent`, and the
+preheat margin/limit settings shown above. Pass
+`{fan_off_layers} {enclosure_wait_s} {slow_layers} {slow_speed_percent} {nozzle_preheat_limit} {bed_preheat_limit}`
+after `{dwell_s}` in its `RUN_SHELL_COMMAND` parameters. The updated shell
+script defaults to 2 fan-off layers, 30 seconds of enclosure wait, 2 slow
+layers, and 50% speed if those parameters are not passed. The safety cap is
+only active when the macro passes both calculated preheat limits; update an
+existing Mainsail-edited macro before relying on the caps.
 
 The script reads **normal** bed and nozzle targets from the interrupted
 G-code's metadata (preferred) or heater commands before the resume position.
 It does not use first-layer temperature metadata. It multiplies normal targets
-by the configured factors, waits for both preheat targets, then restores the
-normal targets before lifting and homing XY. After homing XY, it waits the
+by the configured factors, capped below Klipper's configured nozzle and bed
+maximums, waits for both preheat targets, then restores the normal targets
+before lifting and homing XY. The margins reduce risk but do not replace
+Klipper's heater safety limits or guarantee that temperature overshoot is
+impossible. After homing XY, it waits the
 configured enclosure time. The part-cooling fan (`[fan]`, controlled by
 `M106`) is kept off for the configured number of resumed layers, then the
 G-code's fan setting is restored. The hotend heatsink fan

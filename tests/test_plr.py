@@ -61,6 +61,8 @@ class RecoveryGenerationTests(unittest.TestCase):
         enclosure_wait_s=0,
         slow_layers=2,
         slow_speed_percent=50,
+        nozzle_preheat_limit=None,
+        bed_preheat_limit=None,
     ):
         return plr.build_recovery(
             self.source,
@@ -75,6 +77,8 @@ class RecoveryGenerationTests(unittest.TestCase):
             enclosure_wait_s,
             slow_layers,
             slow_speed_percent,
+            nozzle_preheat_limit,
+            bed_preheat_limit,
         )
 
     def test_reads_normal_targets_and_ignores_first_layer_targets(self):
@@ -158,6 +162,36 @@ class RecoveryGenerationTests(unittest.TestCase):
         self.write_gcode()
         with self.assertRaises(plr.RecoveryError):
             self.generate(enclosure_wait_s=61)
+
+    def test_nozzle_preheat_is_capped_below_configured_maximum(self):
+        self.write_gcode(nozzle=190)
+        self.generate(nozzle_preheat_limit=195)
+        generated = self.output.read_text(encoding="utf-8").splitlines()
+
+        self.assertIn("M104 S195", generated)
+        self.assertIn("M109 S195", generated)
+        self.assertIn("M104 S190", generated)
+        self.assertNotIn("M109 S199.5", generated)
+
+    def test_rejects_non_positive_nozzle_preheat_limit(self):
+        self.write_gcode()
+        with self.assertRaises(plr.RecoveryError):
+            self.generate(nozzle_preheat_limit=0)
+
+    def test_bed_preheat_is_capped_below_configured_maximum(self):
+        self.write_gcode(bed=110)
+        self.generate(bed_preheat_limit=115)
+        generated = self.output.read_text(encoding="utf-8").splitlines()
+
+        self.assertIn("M140 S115", generated)
+        self.assertIn("M190 S115", generated)
+        self.assertIn("M140 S110", generated)
+        self.assertNotIn("M190 S115.5", generated)
+
+    def test_rejects_non_positive_bed_preheat_limit(self):
+        self.write_gcode()
+        with self.assertRaises(plr.RecoveryError):
+            self.generate(bed_preheat_limit=0)
 
     def test_slows_extrusion_moves_for_two_layers_only(self):
         self.write_gcode()
@@ -259,6 +293,10 @@ class RecoveryGenerationTests(unittest.TestCase):
                 "1.05",
                 "--z-lift",
                 "2",
+                "--nozzle-preheat-limit",
+                "195",
+                "--bed-preheat-limit",
+                "57",
             ],
         ):
             self.assertEqual(plr.main(), 0)
@@ -267,6 +305,10 @@ class RecoveryGenerationTests(unittest.TestCase):
             encoding="utf-8"
         ).splitlines()
         self.assertIn("M106 S0", generated)
+        self.assertIn("M104 S195", generated)
+        self.assertIn("M109 S195", generated)
+        self.assertIn("M140 S57", generated)
+        self.assertIn("M190 S57", generated)
         self.assertIn("G4 S60", generated)
         self.assertIn("G4 S30", generated)
         self.assertIn("G1 X21 Y21 E0.6 F3000", generated)
