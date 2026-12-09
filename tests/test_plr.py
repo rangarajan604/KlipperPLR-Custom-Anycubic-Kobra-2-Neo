@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import plr
 import install_conflicts
 import uninstall as uninstall_module
+import update_macro
 
 
 class RecoveryGenerationTests(unittest.TestCase):
@@ -627,6 +628,63 @@ class ShellScriptLineEndingTests(unittest.TestCase):
         for path in project_dir.glob("*.sh"):
             with self.subTest(script=path.name):
                 self.assertNotIn(b"\r", path.read_bytes())
+
+
+class ManagedMacroUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.config = Path(self.temp_dir.name) / "plr_custom.cfg"
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_adds_missing_settings_and_arguments_preserving_existing_values(self):
+        self.config.write_text(
+            "# " + update_macro.MANAGED_MARKER + "\n"
+            "[gcode_macro RESUME_INTERRUPTED]\n"
+            "gcode:\n"
+            "  {% set dwell_ms = 0 %}\n"
+            "  {% set enclosure_wait_ms = 30000 %}\n"
+            "  {% set nozzle_preheat_factor = 1.02 %}\n"
+            "  {% if not was_interrupted %}\n"
+            "    RESPOND MSG=invalid\n"
+            "  {% else %}\n"
+            "    RUN_SHELL_COMMAND CMD=POWER_LOSS_RESUME PARAMS=\"{z_height} "
+            "\\\"{last_file}\\\" {bed_preheat_factor} {nozzle_preheat_factor} "
+            "{z_lift} {dwell_ms}\"\n"
+            "    SDCARD_PRINT_FILE FILENAME=plr_custom/\"{last_file}\"\n"
+            "  {% endif %}\n"
+            "[gcode_macro OTHER]\ngcode:\n  RESPOND MSG=keep\n",
+            encoding="utf-8",
+        )
+
+        self.assertTrue(update_macro.update_macro(self.config))
+        updated = self.config.read_text(encoding="utf-8")
+
+        self.assertIn("{% set dwell_s = 0 %}", updated)
+        self.assertIn("{% set enclosure_wait_s = 30 %}", updated)
+        self.assertIn("{% set nozzle_preheat_factor = 1.02 %}", updated)
+        self.assertIn("{% set bed_preheat_margin = 3 %}", updated)
+        self.assertIn("{% set slow_layers = 2 %}", updated)
+        self.assertIn("{dwell_s}", updated)
+        self.assertIn("{enclosure_wait_s}", updated)
+        self.assertIn("{nozzle_preheat_limit} {bed_preheat_limit}", updated)
+        self.assertIn("[gcode_macro OTHER]\ngcode:\n  RESPOND MSG=keep", updated)
+        backups = list(
+            self.config.parent.glob("plr_custom.cfg.backup-before-update-*")
+        )
+        self.assertEqual(len(backups), 1)
+        self.assertIn("{% set enclosure_wait_ms = 30000 %}", backups[0].read_text())
+        self.assertFalse(update_macro.update_macro(self.config))
+
+    def test_refuses_to_change_unmanaged_config(self):
+        original = "[gcode_macro RESUME_INTERRUPTED]\ngcode:\n"
+        self.config.write_text(original, encoding="utf-8")
+
+        with self.assertRaises(update_macro.MacroUpdateError):
+            update_macro.update_macro(self.config)
+
+        self.assertEqual(self.config.read_text(encoding="utf-8"), original)
 
 
 if __name__ == "__main__":

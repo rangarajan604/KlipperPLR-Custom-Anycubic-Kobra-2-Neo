@@ -41,6 +41,7 @@ if [[ -f "$ACTIVE_CFG" ]]; then
   if grep -Fq "Managed by KlipperPLR-Custom-Anycubic-Kobra-2-Neo." "$ACTIVE_CFG"; then
     ACTIVE_ALREADY_INSTALLED=true
     echo "Preserving existing Mainsail-edited custom PLR config."
+    python3 "$PROJECT_DIR/update_macro.py" "$ACTIVE_CFG"
   fi
 fi
 if [[ "$ACTIVE_ALREADY_INSTALLED" == false ]]; then

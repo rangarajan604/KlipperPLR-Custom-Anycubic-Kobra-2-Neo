@@ -82,8 +82,10 @@ put a GitHub token in this project or its install script.
 The installer:
 
 - installs files under `~/printer_data/plr_custom/`;
-- creates its managed `plr_custom.cfg` or preserves this project's existing
-  Mainsail-edited config;
+- creates its managed `plr_custom.cfg`; on updates, preserves your existing
+  Mainsail setting values and adds any missing PLR settings/arguments needed
+  by the updated recovery scripts, saving the previous config as
+  `plr_custom.cfg.backup-before-update-*`;
 - includes it from `printer.cfg`;
 - preserves an existing `[save_variables]` section, or adds one if absent;
 - ensures `[exclude_object]` and enabled `[force_move]` sections exist;
